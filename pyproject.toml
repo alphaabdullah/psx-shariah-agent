@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "psx-shariah-agent"
+version = "1.0.0"
+description = "Production-grade local Python AI Investment & Screening Agent for Shariah-compliant PSX stocks (3-5+ year horizon)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "requests>=2.32.0",
+    "beautifulsoup4>=4.12.3",
+    "lxml>=5.2.0",
+    "playwright>=1.45.0",
+    "psxdata>=0.2.0",
+    "pandas>=2.2.0",
+    "numpy>=1.26.4",
+    "gspread>=6.1.0",
+    "google-auth>=2.32.0",
+    "PyYAML>=6.0.1",
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.2.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,0 +1,158 @@
+# PSX Shariah Long-Term Investment & Screening Agent Configuration
+# Mode is strictly Recommendation-Only (no automated order placement).
+
+app:
+  name: "PSX Shariah Long-Term AI Agent"
+  recommendation_only: true
+  timezone: "Asia/Karachi"
+  currency: "PKR"
+  log_level: "INFO"
+  log_dir: "logs"
+
+google_sheets:
+  # Set sheet_id if you already created and shared a spreadsheet; otherwise leave empty
+  # to open/auto-create by sheet_name (requires Drive scope enabled on the service account).
+  sheet_id: ""
+  sheet_name: "PSX_Shariah_LongTerm_Ledger"
+  credentials_path: "credentials/service_account.json"
+  # Safety: abort entire run if Google Sheets cannot be read or written
+  abort_on_failure: true
+
+scraping:
+  cache_dir: ".cache/market_data"
+  cache_ttl_minutes:
+    quote: 15
+    fundamentals: 720       # 12 hours
+    kmi_constituents: 1440  # 24 hours
+    announcements: 60
+  request_timeout_seconds: 20
+  max_retries: 3
+  retry_backoff_seconds: 1.5
+  min_request_interval_seconds: 0.75
+  use_playwright_fallback: true
+  playwright_headless: true
+
+data_integrity:
+  max_price_discrepancy_pct: 1.5       # >1.5% diff across sources triggers DATA_INTEGRITY_WARNING
+  max_unverified_daily_move_pct: 20.0  # >20% 1-day move without verified corporate action triggers warning
+  max_quote_age_hours: 72              # Stale quote threshold (covers standard weekends)
+
+shariah:
+  require_kmi_all_share: true
+  # Updated 2026 PSX-KMI quantitative limits
+  max_debt_to_assets_pct: 33.0
+  max_non_compliant_investments_to_assets_pct: 33.0
+  max_non_compliant_income_to_revenue_pct: 5.0
+  min_illiquid_assets_to_assets_pct: 25.0
+  require_price_gte_net_liquid_assets: true
+  excluded_sectors:
+    - "Commercial Banks"
+    - "Conventional Banks"
+    - "Investment Banks"
+    - "Insurance"
+    - "Leasing Companies"
+    - "Tobacco"
+    - "Distilleries"
+    - "Alcohol"
+    - "Gambling"
+    - "Adult Entertainment"
+    - "Conventional Modaraba"
+  excluded_keywords:
+    - "conventional bank"
+    - "conventional insurance"
+    - "conventional leasing"
+    - "alcohol"
+    - "brewery"
+    - "distillery"
+    - "tobacco"
+    - "cigarette"
+    - "gambling"
+    - "casino"
+    - "adult entertainment"
+    - "pornography"
+    - "weapons"
+
+strategy:
+  investment_horizon_years: "3-5+"
+  watchlist_review_days: 60
+  # Entry / Accumulation rules
+  min_pullback_from_52w_high_pct: 10.0
+  min_3y_5y_eps_growth_pct: 0.0
+  min_roe_pct: 12.0
+  min_valuation_score_for_accumulate: 60.0
+  min_valuation_score_for_strong_buy: 75.0
+  # Position sizing & rebalancing
+  max_single_stock_weight_pct: 25.0
+  trim_target_weight_pct: 20.0
+  max_single_allocation_pkr: 250000.0
+  min_cash_reserve_pct: 10.0
+  default_allocation_pct_of_cash: 20.0
+  # Exit & circuit breaker
+  structural_deterioration_negative_quarters: 3
+  portfolio_drawdown_circuit_breaker_pct: 25.0
+
+market_calendar:
+  trading_days: [0, 1, 2, 3, 4]  # Monday=0 .. Friday=4
+  weekly_digest_day: 5           # Saturday=5
+  # Official Pakistan / PSX bank & public holidays (YYYY-MM-DD).
+  # Lunar Eid/Ashura/Milad dates shift annually — update at the start of each calendar year.
+  holidays:
+    - "2026-01-01"  # Bank Holiday
+    - "2026-02-05"  # Kashmir Day
+    - "2026-03-20"  # Eid-ul-Fitr (approx)
+    - "2026-03-21"  # Eid-ul-Fitr (approx)
+    - "2026-03-23"  # Pakistan Day
+    - "2026-05-01"  # Labour Day
+    - "2026-05-27"  # Eid-ul-Adha (approx)
+    - "2026-05-28"  # Eid-ul-Adha (approx)
+    - "2026-06-25"  # Ashura (approx)
+    - "2026-06-26"  # Ashura (approx)
+    - "2026-07-01"  # Bank Holiday
+    - "2026-08-14"  # Independence Day
+    - "2026-08-25"  # Eid Milad-un-Nabi (approx)
+    - "2026-11-09"  # Iqbal Day
+    - "2026-12-25"  # Quaid-e-Azam Day
+
+# Frozen Curated Watchlist (30 Shariah-Compliant PSX Compounders across 9 Sectors)
+# Reviewed every 60 days rather than reacting to daily noise.
+watchlist:
+  # Fertilizers
+  - { ticker: "EFERT", name: "Engro Fertilizers Limited", sector: "Fertilizer" }
+  - { ticker: "FFC", name: "Fauji Fertilizer Company Limited", sector: "Fertilizer" }
+  - { ticker: "ENGRO", name: "Engro Holdings Limited", sector: "Fertilizer" }
+  - { ticker: "FATIMA", name: "Fatima Fertilizer Company Limited", sector: "Fertilizer" }
+  # Oil & Gas Exploration (E&P)
+  - { ticker: "OGDC", name: "Oil & Gas Development Company Limited", sector: "Oil & Gas Exploration" }
+  - { ticker: "PPL", name: "Pakistan Petroleum Limited", sector: "Oil & Gas Exploration" }
+  - { ticker: "MARI", name: "Mari Energies Limited", sector: "Oil & Gas Exploration" }
+  - { ticker: "POL", name: "Pakistan Oilfields Limited", sector: "Oil & Gas Exploration" }
+  # Oil & Gas Marketing
+  - { ticker: "PSO", name: "Pakistan State Oil Company Limited", sector: "Oil & Gas Marketing" }
+  # Cement
+  - { ticker: "LUCK", name: "Lucky Cement Limited", sector: "Cement" }
+  - { ticker: "MLCF", name: "Maple Leaf Cement Factory Limited", sector: "Cement" }
+  - { ticker: "CHCC", name: "Cherat Cement Company Limited", sector: "Cement" }
+  - { ticker: "FCCL", name: "Fauji Cement Company Limited", sector: "Cement" }
+  - { ticker: "KOHC", name: "Kohat Cement Company Limited", sector: "Cement" }
+  - { ticker: "PIOC", name: "Pioneer Cement Limited", sector: "Cement" }
+  # Power Generation
+  - { ticker: "HUBC", name: "The Hub Power Company Limited", sector: "Power Generation & Distribution" }
+  # Pharmaceuticals
+  - { ticker: "GLAXO", name: "GlaxoSmithKline Pakistan Limited", sector: "Pharmaceuticals" }
+  - { ticker: "HALEON", name: "Haleon Pakistan Limited", sector: "Pharmaceuticals" }
+  - { ticker: "AGP", name: "AGP Limited", sector: "Pharmaceuticals" }
+  - { ticker: "FEROZ", name: "Ferozsons Laboratories Limited", sector: "Pharmaceuticals" }
+  # Technology & Communication
+  - { ticker: "SYS", name: "Systems Limited", sector: "Technology & Communication" }
+  - { ticker: "AIRLINK", name: "Airlink Communication Limited", sector: "Technology & Communication" }
+  # Consumer & Foods
+  - { ticker: "COLG", name: "Colgate-Palmolive (Pakistan) Limited", sector: "Chemicals & Consumer" }
+  - { ticker: "NATF", name: "National Foods Limited", sector: "Food & Personal Care" }
+  - { ticker: "NESTLE", name: "Nestle Pakistan Limited", sector: "Food & Personal Care" }
+  # Automobile & Engineering
+  - { ticker: "MTL", name: "Millat Tractors Limited", sector: "Automobile Assembler" }
+  - { ticker: "INDU", name: "Indus Motor Company Limited", sector: "Automobile Assembler" }
+  - { ticker: "MUGHAL", name: "Mughal Iron & Steel Industries Limited", sector: "Engineering" }
+  # Textile & Chemicals
+  - { ticker: "ILP", name: "Interloop Limited", sector: "Textile Composite" }
+  - { ticker: "EPCL", name: "Engro Polymer & Chemicals Limited", sector: "Chemicals" }

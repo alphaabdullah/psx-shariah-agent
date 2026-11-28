@@ -1,0 +1,19 @@
+# PSX Shariah Long-Term Investment & Screening Agent — Linux/macOS Cron Schedule
+# All execution windows are in PKT (Asia/Karachi, UTC+5).
+# If your cron daemon does not support CRON_TZ, convert PKT to UTC (-5 hours):
+#   09:35 PKT = 04:35 UTC (Mon-Fri)
+#   16:45 PKT = 11:45 UTC (Mon-Fri)
+#   10:00 PKT = 05:00 UTC (Saturday)
+
+CRON_TZ=Asia/Karachi
+PROJECT_DIR=/path/to/psx-shariah-agent
+PYTHON_BIN=/path/to/psx-shariah-agent/.venv/bin/python
+
+# 1. Morning Pre-Open / Open Run (09:35 AM PKT, Mon-Fri)
+35 9 * * 1-5 cd $PROJECT_DIR && $PYTHON_BIN main.py --mode open >> logs/cron_open.log 2>&1
+
+# 2. Evening Post-Close Run (04:45 PM PKT, Mon-Fri)
+45 16 * * 1-5 cd $PROJECT_DIR && $PYTHON_BIN main.py --mode close >> logs/cron_close.log 2>&1
+
+# 3. Weekly Trend Analysis Run (10:00 AM PKT, Saturday)
+0 10 * * 6 cd $PROJECT_DIR && $PYTHON_BIN main.py --mode weekly >> logs/cron_weekly.log 2>&1

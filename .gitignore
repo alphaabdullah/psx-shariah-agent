@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Secrets & Credentials (NEVER commit)
+credentials/
+*service_account*.json
+*.pem
+.env
+
+# Local runtime cache & logs
+.cache/
+logs/
+*.log
+snapshots/

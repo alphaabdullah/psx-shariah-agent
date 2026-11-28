@@ -1,0 +1,21 @@
+# Core HTTP, Scraping & Browser Automation
+requests>=2.32.0
+beautifulsoup4>=4.12.3
+lxml>=5.2.0
+playwright>=1.45.0
+psxdata>=0.2.0
+
+# Data & Math
+pandas>=2.2.0
+numpy>=1.26.4
+
+# Google Sheets & Auth
+gspread>=6.1.0
+google-auth>=2.32.0
+
+# Configuration, CLI & Timezone
+PyYAML>=6.0.1
+tzdata>=2024.1
+
+# Testing
+pytest>=8.2.0
