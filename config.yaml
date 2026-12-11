@@ -12,7 +12,7 @@ app:
 google_sheets:
   # Set sheet_id if you already created and shared a spreadsheet; otherwise leave empty
   # to open/auto-create by sheet_name (requires Drive scope enabled on the service account).
-  sheet_id: ""
+  sheet_id: "1oJlLbfjNWuixpp6KZML9HUn75SSO-NZAcbeWP2Xng4M"
   sheet_name: "PSX_Shariah_LongTerm_Ledger"
   credentials_path: "credentials/service_account.json"
   # Safety: abort entire run if Google Sheets cannot be read or written
@@ -26,10 +26,10 @@ scraping:
     kmi_constituents: 1440  # 24 hours
     announcements: 60
   request_timeout_seconds: 20
-  max_retries: 3
+  max_retries: 1
   retry_backoff_seconds: 1.5
   min_request_interval_seconds: 0.75
-  use_playwright_fallback: true
+  use_playwright_fallback: false
   playwright_headless: true
 
 data_integrity:

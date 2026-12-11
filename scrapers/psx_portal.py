@@ -33,16 +33,21 @@ _LARGE_MOVE_KEYWORDS = (
 )
 
 
+_NUM_RE = re.compile(r"-?\d+(?:\.\d+)?")
+
+
 def _safe_float(raw: Any) -> float | None:
+    """Parse the first number in raw ("Rs.220.94", "3,103,624", "-2.39%"); NaN/blank -> None."""
     if raw is None:
         return None
     if isinstance(raw, (int, float)):
-        return float(raw)
-    cleaned = re.sub(r"[^0-9.\-]", "", str(raw).replace(",", ""))
-    if not cleaned or cleaned in ("-", "."):
+        value = float(raw)
+        return None if value != value else value  # NaN guard
+    match = _NUM_RE.search(str(raw).replace(",", ""))
+    if not match:
         return None
     try:
-        return float(cleaned)
+        return float(match.group())
     except ValueError:
         return None
 
@@ -83,24 +88,28 @@ class PSXPortalScraper:
 
         try:
             raw = psxdata.quote(symbol)
-            if isinstance(raw, dict) and raw:
-                price = _safe_float(
-                    raw.get("current") or raw.get("close") or raw.get("ldcp") or raw.get("price")
-                )
+            if hasattr(raw, "empty"):  # pandas DataFrame (current psxdata versions)
+                row = {} if raw.empty else raw.iloc[0].to_dict()
+            elif isinstance(raw, dict):
+                row = raw
+            else:
+                row = {}
+            if row:
+                price = None
+                for key in ("price", "current", "close", "ldcp"):
+                    price = _safe_float(row.get(key))
+                    if price and price > 0:
+                        break
                 if price and price > 0:
+                    # psxdata's "sector" is a numeric code, so only keep it if it is a name.
+                    sector_raw = str(row.get("sector") or "").strip()
+                    sector = None if re.fullmatch(r"[\d.]*", sector_raw) else sector_raw
                     return StockQuote(
                         ticker=symbol,
                         source="psxdata",
                         price=price,
-                        open_price=_safe_float(raw.get("open")),
-                        high=_safe_float(raw.get("high")),
-                        low=_safe_float(raw.get("low")),
-                        prev_close=_safe_float(raw.get("ldcp") or raw.get("prev_close")),
-                        volume=_safe_int(raw.get("volume")),
-                        market_cap_pkr=_safe_float(raw.get("market_cap")),
-                        week_52_high=_safe_float(raw.get("week_52_high") or raw.get("high_52w")),
-                        week_52_low=_safe_float(raw.get("week_52_low") or raw.get("low_52w")),
-                        sector=str(raw.get("sector") or "").strip() or None,
+                        prev_close=_safe_float(row.get("ldcp") or row.get("prev_close")),
+                        sector=sector,
                         timestamp=now_pkt(),
                     )
         except Exception as exc:
@@ -165,7 +174,9 @@ class PSXPortalScraper:
             week_52_low = parsed.get("week_52_low") or week_52_low
             market_cap = parsed.get("market_cap") or market_cap
             sector = parsed.get("sector") or sector
-            if price and quote_ts is None:
+            if parsed.get("as_of"):
+                quote_ts = parsed["as_of"]
+            elif price and quote_ts is None:
                 quote_ts = now_pkt()
         except Exception as exc:
             logger.debug("dps company HTML failed for %s: %s", symbol, exc)
@@ -190,33 +201,43 @@ class PSXPortalScraper:
         )
 
     def fetch_historical_bars(self, ticker: str, days: int = 260) -> list[PriceBar]:
-        """Fetch historical daily OHLCV bars from psxdata or dps.psx.com.pk."""
+        """Fetch historical daily OHLCV bars from psxdata (primary) or dps.psx.com.pk."""
         symbol = ticker.upper().strip()
         try:
+            import pandas as pd
             import psxdata  # type: ignore
 
             df = psxdata.stocks(symbol)
             if df is not None and not df.empty:
+                df = df.copy()
+                # psxdata returns a "date" column (not a date index); older shapes used the index.
+                if "date" in df.columns:
+                    df["_d"] = pd.to_datetime(df["date"], errors="coerce")
+                else:
+                    df["_d"] = pd.to_datetime(df.index, errors="coerce")
+                df = df.dropna(subset=["_d"]).sort_values("_d")
+                df = df.drop_duplicates(subset="_d", keep="last")
+                if "is_anomaly" in df.columns:  # rows psxdata flagged as bad (e.g. broken OHLC)
+                    df = df[~df["is_anomaly"].fillna(False).astype(bool)]
                 bars: list[PriceBar] = []
-                for idx, row in df.tail(days).iterrows():
-                    trade_dt = idx.date() if hasattr(idx, "date") else date.fromisoformat(str(idx)[:10])
-                    close = _safe_float(row.get("Close") or row.get("close"))
-                    if close is None:
+                for _, row in df.tail(days).iterrows():
+                    close = _safe_float(row.get("close", row.get("Close")))
+                    if close is None or close <= 0:
                         continue
                     bars.append(
                         PriceBar(
-                            trade_date=trade_dt,
-                            open_price=_safe_float(row.get("Open") or row.get("open")) or close,
-                            high=_safe_float(row.get("High") or row.get("high")) or close,
-                            low=_safe_float(row.get("Low") or row.get("low")) or close,
+                            trade_date=row["_d"].date(),
+                            open_price=_safe_float(row.get("open", row.get("Open"))) or close,
+                            high=_safe_float(row.get("high", row.get("High"))) or close,
+                            low=_safe_float(row.get("low", row.get("Low"))) or close,
                             close=close,
-                            volume=_safe_int(row.get("Volume") or row.get("volume")) or 0,
+                            volume=_safe_int(row.get("volume", row.get("Volume"))) or 0,
                         )
                     )
                 if bars:
                     return bars
         except Exception as exc:
-            logger.debug("psxdata.stocks(%s) fallback to dps JSON: %s", symbol, exc)
+            logger.debug("psxdata.stocks(%s) failed, trying dps JSON: %s", symbol, exc)
 
         try:
             payload = self.http.get_json(
@@ -387,36 +408,72 @@ class PSXPortalScraper:
 
     @staticmethod
     def _parse_company_html(soup: BeautifulSoup) -> dict[str, Any]:
+        """Parse dps.psx.com.pk/company/<SYMBOL> (quote header + stats grid)."""
         result: dict[str, Any] = {}
-        price_el = soup.select_one(".quote__close, .quote__price, [data-quote-price]")
+
+        price_el = soup.select_one(".quote__close") or soup.select_one(
+            ".quote__price, [data-quote-price]"
+        )
         if price_el:
-            result["price"] = _safe_float(price_el.get_text(strip=True))
+            price = _safe_float(price_el.get_text(" ", strip=True))
+            if price:
+                result["price"] = price
 
         sector_el = soup.select_one(".quote__sector, .company__sector")
         if sector_el:
             result["sector"] = sector_el.get_text(" ", strip=True)
 
-        # Scan key-value stat items commonly used in dps.psx.com.pk stats grids
-        for item in soup.select(".stats_item, .company__stat, tr"):
-            text = item.get_text(" | ", strip=True)
-            lower = text.lower()
-            nums = re.findall(r"[\d,]+(?:\.\d+)?", text)
+        change_el = soup.select_one(".quote__change")
+        if change_el:
+            nums = re.findall(r"\d+(?:\.\d+)?", change_el.get_text(" ", strip=True).replace(",", ""))
+            if nums:
+                sign = -1.0 if "change__text--neg" in (change_el.get("class") or []) else 1.0
+                result["change"] = sign * float(nums[0])
+                if len(nums) > 1:
+                    result["change_pct"] = sign * float(nums[1])
+
+        date_el = soup.select_one(".quote__date")
+        if date_el:
+            match = re.search(
+                r"As of\s+(?:\w+,\s+)?(\w+\s+\d{1,2},\s+\d{4}\s+\d{1,2}:\d{2}\s*[AP]M)",
+                date_el.get_text(" ", strip=True),
+            )
+            if match:
+                try:
+                    stamp = " ".join(match.group(1).split())
+                    stamp = re.sub(r"(\d)([AP]M)$", r"\1 \2", stamp)
+                    result["as_of"] = datetime.strptime(stamp, "%b %d, %Y %I:%M %p").replace(tzinfo=PKT)
+                except ValueError:
+                    pass
+
+        for item in soup.select(".stats_item"):
+            label_el = item.select_one(".stats_label")
+            value_el = item.select_one(".stats_value")
+            if not label_el or not value_el:
+                continue
+            label = re.sub(r"[^a-z0-9/() .%-]", "", label_el.get_text(" ", strip=True).lower()).strip()
+            value_text = value_el.get_text(" ", strip=True)
+            nums = re.findall(r"\d+(?:\.\d+)?", value_text.replace(",", ""))
             if not nums:
                 continue
-            if "52-week" in lower or "52 week" in lower:
+            if label.startswith("52-week range") or label.startswith("52 week range"):
                 if len(nums) >= 2:
-                    v1, v2 = _safe_float(nums[0]), _safe_float(nums[1])
-                    if v1 is not None and v2 is not None:
-                        result["week_52_low"] = min(v1, v2)
-                        result["week_52_high"] = max(v1, v2)
-            elif "ldcp" in lower or "prev" in lower:
-                result["prev_close"] = _safe_float(nums[-1])
-            elif "open" in lower:
-                result["open_price"] = _safe_float(nums[-1])
-            elif "volume" in lower:
-                result["volume"] = _safe_int(nums[-1])
-            elif "market cap" in lower:
-                result["market_cap"] = _safe_float(nums[-1])
-            elif "p/e" in lower or "pe ratio" in lower:
-                result["pe_ratio"] = _safe_float(nums[-1])
+                    v1, v2 = float(nums[0]), float(nums[1])
+                    result["week_52_low"] = min(v1, v2)
+                    result["week_52_high"] = max(v1, v2)
+            elif label == "open":
+                result["open_price"] = _safe_float(value_text)
+            elif label == "high":
+                result["high"] = _safe_float(value_text)
+            elif label == "low":
+                result["low"] = _safe_float(value_text)
+            elif label == "volume":
+                result["volume"] = _safe_int(value_text)
+            elif label == "ldcp":
+                result["prev_close"] = _safe_float(value_text)
+            elif label.startswith("p/e ratio"):
+                result["pe_ratio"] = _safe_float(value_text)
+            elif "market cap" in label:
+                result["market_cap"] = _safe_float(value_text)
         return result
+
