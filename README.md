@@ -158,3 +158,23 @@ pytest -v
   .\scheduler\setup_windows_task.ps1 -PythonExe "C:\path\to\.venv\Scripts\python.exe"
   ```
 - **Linux/macOS:** Copy entries from `scheduler/crontab.example` into `crontab -e`.
+
+## Web App: PSX Research Desk (`web/`)
+
+A separate website (MERN: MongoDB, Express, React, Node.js) for researching one company at a time from documents you trust. The Python agent above is unchanged and does not depend on it.
+
+- Import a PSX "Re-composition of KMI" notice PDF to get the official Shariah status and ratios for every listed company.
+- Add a company's annual or quarterly report PDF. The site suggests the key figures, you confirm them, and it gives a BUY / HOLD / SELL / WAIT checklist with every number shown.
+- Shariah status is a gate: a non-compliant company is never a BUY.
+
+Quick try (no database needed; data is lost when you stop it):
+
+```bash
+cd web
+npm run install:all
+npm run demo        # then open http://localhost:5000
+```
+
+For real use you need MongoDB (local or Atlas). See [`web/README.md`](web/README.md) for setup, how the code is organised, and the list of API endpoints. Requires Node 22.13 or newer.
+
+This is a research checklist, not financial or Shariah advice.
