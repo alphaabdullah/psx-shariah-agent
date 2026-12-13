@@ -21,3 +21,6 @@ credentials/
 logs/
 *.log
 snapshots/
+
+# Local config (copy config.example.yaml to config.yaml)
+config.yaml

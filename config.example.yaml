@@ -1,3 +1,6 @@
+# EXAMPLE CONFIG -- copy this file to config.yaml and edit it:
+#     cp config.example.yaml config.yaml
+# config.yaml is ignored by git, so your own sheet id and settings stay on your computer.
 # PSX Shariah Long-Term Investment & Screening Agent Configuration
 # Mode is strictly Recommendation-Only (no automated order placement).
 
@@ -12,7 +15,7 @@ app:
 google_sheets:
   # Set sheet_id if you already created and shared a spreadsheet; otherwise leave empty
   # to open/auto-create by sheet_name (requires Drive scope enabled on the service account).
-  sheet_id: "1oJlLbfjNWuixpp6KZML9HUn75SSO-NZAcbeWP2Xng4M"
+  sheet_id: ""   # paste your own Google Sheet id here (the long code in its URL)
   sheet_name: "PSX_Shariah_LongTerm_Ledger"
   credentials_path: "credentials/service_account.json"
   # Safety: abort entire run if Google Sheets cannot be read or written
