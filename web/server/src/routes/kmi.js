@@ -1,7 +1,7 @@
 // Routes for the Shariah list (PSX KMI notices).
 import { Router } from 'express';
 import multer from 'multer';
-import { extractPages, hasReadableText, splitPastedText } from '../lib/pdfText.js';
+import { extractPages, readableTextProblem, splitPastedText } from '../lib/pdfText.js';
 import { parseKmiPages, lookup, noticeNumber } from '../lib/kmiParser.js';
 import { HttpError } from '../lib/http.js';
 import { safeTicker } from '../lib/dossier.js';
@@ -11,9 +11,8 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 120
 export async function pagesFromRequest(req) {
   if (req.file) {
     const pages = await extractPages(req.file.buffer);
-    if (!hasReadableText(pages)) {
-      throw new HttpError(422, 'No readable text found. This looks like a scanned (image-only) PDF; OCR is not included. Use a text-based PDF or paste the text.');
-    }
+    const problem = readableTextProblem(pages);
+    if (problem) throw new HttpError(422, problem);
     return { pages, filename: req.file.originalname };
   }
   const text = req.body?.text;
@@ -33,18 +32,37 @@ export function kmiRoutes({ store }) {
     const { pages, filename } = await pagesFromRequest(req);
     const table = parseKmiPages(pages);
     const warnings = [];
-    if (table.meta.rows < 100) warnings.push('Fewer rows than expected. Check this is the notice with the full ratios table.');
+    if (table.meta.rows === 0) {
+      warnings.push(
+        'No Shariah ratios table found in this file. It looks like an index-constituent notice (a list of companies and their weights). '
+        + 'The file you need is the "Re-composition of KMI" notice that contains the compliance table: ticker, debt/assets, non-compliant investments and income, illiquid assets, and a final Shariah status for every company.',
+      );
+    } else if (table.meta.rows < 100) {
+      warnings.push('Fewer rows than expected. Check this is the notice with the full ratios table.');
+    }
     const stated = table.meta.statedConstituents;
     if (stated) {
       warnings.push(`The notice states ${stated} index constituents; this file shows ${table.meta.compliant} compliant rows (the index count can differ slightly, for example ETFs and REITs). Spot-check a few names.`);
     }
+    // Cross-check: the index constituents are the compliant companies, REITs and Islamic financial
+    // institutions. Compliant ETFs are listed in the table but are not index constituents.
+    const notes = [];
+    if (stated) {
+      const compliantEtfs = table.rows.filter((r) => r.status === 'Compliant' && r.kind === 'ETF').length;
+      const constituents = table.meta.compliant - compliantEtfs;
+      if (constituents === stated) {
+        notes.push(`Cross-check passed: ${constituents} compliant companies, REITs and Islamic financial institutions, which matches the ${stated} constituents stated in the notice (${compliantEtfs} compliant ETF${compliantEtfs === 1 ? ' is' : 's are'} listed but not index constituents).`);
+        warnings.length = 0;
+      }
+    }
+
     const saved = await store.getKmi();
     const newer = noticeNumber(table.meta);
     const current = noticeNumber(saved?.meta);
     if (newer != null && current != null && newer < current) {
       warnings.push(`This notice (${table.meta.noticeNo}) looks older than the saved list (${saved.meta.noticeNo}). Saving it would replace the newer list.`);
     }
-    res.json({ filename, table, warnings });
+    res.json({ filename, table, warnings, notes });
   });
 
   // Save the previewed table as the current Shariah list.

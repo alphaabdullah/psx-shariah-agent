@@ -1,13 +1,20 @@
 // The shell of the website: a top bar and three pages. React Router swaps the page based on the address.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Route, Routes, useNavigate } from 'react-router-dom';
+import { api } from './api.js';
 import Home from './components/Home.jsx';
 import Dossier from './components/Dossier.jsx';
 import ShariahList from './components/ShariahList.jsx';
 
 export default function App() {
   const [ticker, setTicker] = useState('');
+  const [store, setStore] = useState(null);
   const navigate = useNavigate();
+
+  // Tell the user plainly when the server is running without saving anything.
+  useEffect(() => {
+    api.health().then((h) => setStore(h.store)).catch(() => setStore(null));
+  }, []);
 
   const go = (e) => {
     e.preventDefault();
@@ -31,6 +38,12 @@ export default function App() {
           <button>Open</button>
         </form>
       </header>
+      {store === 'memory' && (
+        <p className="banner">
+          Nothing is being saved. This server is running in memory only, so everything you enter is lost when it stops.
+          Stop it and run <code>npm start</code> instead.
+        </p>
+      )}
       <main>
         <Routes>
           <Route path="/" element={<Home />} />

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import { createApp } from '../src/app.js';
 import { createMemoryStore } from '../src/store/memoryStore.js';
 
@@ -39,8 +40,12 @@ test('health and unknown routes are JSON', async () => {
 test('full flow: import KMI, extract report, save, assess', async () => {
   const preview = await upload('/api/kmi/preview', 'kmi_notice.pdf');
   assert.equal(preview.status, 200);
-  const { table } = await preview.json();
+  const previewBody = await preview.json();
+  const { table } = previewBody;
   assert.equal(table.rows.length, 6);
+  // The fixture states 2 constituents but has 4 compliant rows, so the cross-check must NOT pass.
+  assert.deepEqual(previewBody.notes, []);
+  assert.ok(previewBody.warnings.some((w) => /2 index constituents/.test(w)));
   assert.equal((await send('/api/kmi/EFERT')).status, 404); // nothing saved yet
   assert.equal((await send('/api/kmi', { method: 'PUT', body: { table } })).status, 200);
   assert.equal((await (await send('/api/kmi/efert')).json()).status, 'Compliant');
@@ -69,6 +74,12 @@ test('full flow: import KMI, extract report, save, assess', async () => {
   assert.equal((await send(`/api/dossiers/EFERT/documents/${d.dossier.documents[0].id}`, { method: 'DELETE' })).status, 204);
 });
 
+test('a scanned PDF is refused with an explanation, not an empty result', async () => {
+  const res = await upload('/api/reports/extract', 'scanned_report.pdf');
+  assert.equal(res.status, 422);
+  assert.match((await res.json()).error, /scanned/i);
+});
+
 test('validation errors', async () => {
   assert.equal((await send('/api/dossiers/bad!ticker')).status, 400);
   assert.equal((await send('/api/dossiers/ABC/documents', { method: 'POST', body: { kind: 'x', period: 'FY1', items: [] } })).status, 400);
@@ -87,4 +98,30 @@ test('pasted text works and price fetch uses the injected fetch', async () => {
   assert.equal(r.status, 200);
   const p = await (await send('/api/price/efert')).json();
   assert.equal(p.price, 1234.5);
+});
+
+
+// The project can live in a folder whose name starts with a dot (e.g. .gemini). Express refuses to
+// send a file when the whole path is given and any folder in it is a dot-folder, so page addresses
+// such as /shariah returned 404. This checks the React pages are served from such a location.
+test('React pages are served when the project sits in a dot-folder', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'psx-'));
+  const clientDir = path.join(dir, '.hidden', 'dist');
+  fs.mkdirSync(clientDir, { recursive: true });
+  fs.writeFileSync(path.join(clientDir, 'index.html'), '<!doctype html><title>app</title>');
+
+  const app = createApp({ store: createMemoryStore(), clientDir });
+  const srv = await new Promise((done) => { const s = app.listen(0, () => done(s)); });
+  const root = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    for (const page of ['/', '/shariah', '/company/EFERT']) {
+      const res = await fetch(root + page);
+      assert.equal(res.status, 200, `${page} should serve the React app`);
+      assert.match(res.headers.get('content-type'), /text\/html/);
+    }
+    assert.equal((await fetch(`${root}/api/nope`)).status, 404);
+  } finally {
+    srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

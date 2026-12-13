@@ -6,7 +6,9 @@
   "description": "Express API for the PSX Research Desk",
   "scripts": {
     "start": "node src/index.js",
-    "start:memory": "node src/index.js --memory",
+    "serve": "node src/index.js",
+    "serve:memory": "node src/index.js --memory",
+    "serve:mongo": "node src/index.js --mongo",
     "dev": "node --watch src/index.js",
     "test": "node --test \"test/*.test.js\""
   },

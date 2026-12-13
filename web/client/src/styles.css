@@ -58,3 +58,6 @@ tr.off { opacity: .45; }
 .cards span { color: var(--muted); font-size: 13px; }
 summary { cursor: pointer; color: var(--accent); }
 @media (max-width: 640px) { main { padding: 12px; } .verdict-head { flex-direction: column; align-items: flex-start; } }
+
+.banner { margin: 0; padding: 10px 16px; background: var(--bad); color: #fff; font-weight: 600; text-align: center; }
+.banner code { background: rgba(0,0,0,.25); padding: 1px 6px; border-radius: 4px; }

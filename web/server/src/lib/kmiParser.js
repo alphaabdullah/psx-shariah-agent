@@ -139,7 +139,10 @@ function joinWrappedLines(lines) {
   return out;
 }
 
-function readMeta(text) {
+function readMeta(raw) {
+  // Collapse line breaks first: in real notices a sentence such as "shall take effect from
+  // Tuesday, December 01, 2026" is split across two lines, which would hide the date.
+  const text = raw.replace(/\s+/g, ' ');
   const meta = {};
   let m = text.match(/PSX\/N-?\s*(\d+)/);
   if (m) meta.noticeNo = `PSX/N-${m[1]}`;
@@ -151,7 +154,7 @@ function readMeta(text) {
   if (m) meta.debtLimitPct = Number(m[1]);
   m = text.match(/shall comprise\s+(\d+)\s+constituent/i);
   if (m) meta.statedConstituents = Number(m[1]);
-  m = text.replace(/\n/g, ' ').match(/Share Price as\s*of\s*(\w+ \d{1,2},\s*\d{4})/i);
+  m = text.match(/Share Price as\s*of\s*(\w+ \d{1,2},\s*\d{4})/i);
   if (m) meta.priceDate = m[1];
   meta.kind = /kmi[\s-]*all[\s-]*share/i.test(text) ? 'KMI All Share' : 'KMI-30';
   return meta;

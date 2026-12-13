@@ -15,6 +15,7 @@ async function request(path, options = {}) {
 const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const api = {
+  health: () => request('/health'),
   getKmi: () => request('/kmi'),
   previewKmi: (form) => request('/kmi/preview', { method: 'POST', body: form }),
   saveKmi: (table) => request('/kmi', json('PUT', { table })),

@@ -37,7 +37,10 @@ export function createApp({ store, fetchImpl = fetch, clientDir = null }) {
   // In production the built React app is served by this same server.
   if (clientDir && fs.existsSync(path.join(clientDir, 'index.html'))) {
     app.use(express.static(clientDir));
-    app.use((req, res, next) => (req.method === 'GET' ? res.sendFile(path.join(clientDir, 'index.html')) : next()));
+    // Any other address (e.g. /shariah) is a React page, so send index.html and let React decide.
+    // Note: the file name and `root` are passed separately on purpose. Passing one full path makes
+    // Express refuse it with 404 when any folder in the path starts with a dot (such as .gemini).
+    app.use((req, res, next) => (req.method === 'GET' ? res.sendFile('index.html', { root: clientDir }) : next()));
   }
 
   // Error handler: always answer with JSON like { error: "..." }.

@@ -1,14 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { extractPages, hasReadableText, splitPastedText, fragmentsToLines } from '../src/lib/pdfText.js';
+import { extractPages, hasReadableText, readableTextProblem, splitPastedText, fragmentsToLines } from '../src/lib/pdfText.js';
 import { parseKmiPages, lookup } from '../src/lib/kmiParser.js';
 import { extractFindings, derive, numbersOnLine } from '../src/lib/reportExtractor.js';
 import { evaluate } from '../src/lib/verdict.js';
 import { buildMetrics, addDocument, emptyDossier, setPosition, removeDocument, safeTicker, pickLatest } from '../src/lib/dossier.js';
 import { createMemoryStore } from '../src/store/memoryStore.js';
+import { createFileStore } from '../src/store/fileStore.js';
 
 const fx = (n) => fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', n));
 
@@ -24,11 +26,25 @@ test('pasted text and readability', () => {
   assert.equal(hasReadableText(['x'.repeat(300)]), true);
 });
 
+test('a scanned report is recognised, even when one page carries typed text', async () => {
+  const scanned = await extractPages(fx('scanned_report.pdf'));
+  assert.equal(scanned.length, 8);
+  const problem = readableTextProblem(scanned);
+  assert.match(problem, /1 of 8 pages/);
+  assert.match(problem, /scanned/i);
+  // A genuine text report must not be rejected.
+  assert.equal(readableTextProblem(await extractPages(fx('annual_report.pdf'))), null);
+  // Nothing at all on any page.
+  assert.match(readableTextProblem(['', '']), /No readable text/);
+  // A short pasted extract is still fine: the page rule only applies to multi-page documents.
+  assert.equal(readableTextProblem(['Profit after tax 1,000 900. ' + 'x'.repeat(300)]), null);
+});
+
 test('KMI notice: real PDF round trip', async () => {
   const table = parseKmiPages(await extractPages(fx('kmi_notice.pdf')));
   assert.equal(table.meta.noticeNo, 'PSX/N-1483');
   assert.equal(table.meta.debtLimitPct, 33);
-  assert.equal(table.meta.effective, 'December 1, 2026');
+  assert.equal(table.meta.effective, 'December 1, 2026'); // date split across two lines must still be found
   assert.equal(table.meta.kind, 'KMI All Share');
   assert.equal(table.rows.length, 6);
   const e = lookup(table, 'efert');
@@ -152,4 +168,37 @@ test('memory store keeps independent copies', async () => {
   d.documents.push('mutated');
   assert.equal((await s.getDossier('ABC')).documents.length, 0);
   assert.equal((await s.listDossiers()).length, 1);
+});
+
+
+test('file store: data survives a restart, and a second store reads what the first wrote', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'psx-data-'));
+  try {
+    const first = createFileStore(dir);
+    assert.equal(await first.getKmi(), null);       // nothing saved yet
+    assert.deepEqual(await first.listDossiers(), []); // no folder yet, must not throw
+
+    await first.saveKmi({ meta: { noticeNo: 'PSX/N-1483' }, rows: [{ ticker: 'EFERT', status: 'Compliant' }] });
+    await first.saveDossier({ ticker: 'EFERT', documents: [], position: { shares: 250, avgPrice: 180 } });
+    await first.saveDossier({ ticker: 'ABOT', documents: [], position: { shares: 0, avgPrice: null } });
+
+    // A brand new store object, as if the server had been stopped and started again.
+    const second = createFileStore(dir);
+    const kmi = await second.getKmi();
+    assert.equal(kmi.meta.noticeNo, 'PSX/N-1483');
+    assert.equal(kmi.rows[0].ticker, 'EFERT');
+    assert.ok(kmi.savedAt, 'the save time is recorded');
+    assert.equal((await second.getDossier('EFERT')).position.shares, 250);
+    assert.equal(await second.getDossier('NOSUCH'), null);
+    assert.deepEqual((await second.listDossiers()).map((d) => d.ticker), ['ABOT', 'EFERT']);
+
+    // No leftover temporary files after a save.
+    assert.deepEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp')), []);
+
+    // A damaged file is reported clearly instead of crashing the server.
+    fs.writeFileSync(path.join(dir, 'kmi.json'), '{ not json');
+    await assert.rejects(() => second.getKmi(), /damaged/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

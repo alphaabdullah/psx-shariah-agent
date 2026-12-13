@@ -82,3 +82,31 @@ export function splitPastedText(text) {
 export function hasReadableText(pages, minChars = 200) {
   return pages.reduce((sum, p) => sum + p.trim().length, 0) >= minChars;
 }
+
+/** How much of the document is actually text. A scanned PDF reads as pages with nothing on them. */
+export function textCoverage(pages, minPageChars = 100) {
+  return {
+    pages: pages.length,
+    pagesWithText: pages.filter((p) => p.trim().length >= minPageChars).length,
+    chars: pages.reduce((sum, p) => sum + p.trim().length, 0),
+  };
+}
+
+/**
+ * Returns a message explaining why this document cannot be read, or null when it can be.
+ * Counting characters alone is not enough: a scanned report often carries one typed page (a cover
+ * letter or auditor's note) among dozens of image pages, which is plenty of characters but no
+ * figures. What matters is how many PAGES have text.
+ */
+export function readableTextProblem(pages) {
+  const { pages: total, pagesWithText, chars } = textCoverage(pages);
+  const advice = 'Figures cannot be read from images, and OCR is not included. '
+    + 'Try a text-based PDF (the copy on the company website usually is one), or paste the statement text instead.';
+  if (chars < 200) {
+    return `No readable text found in this file: it looks like a scanned (image-only) PDF. ${advice}`;
+  }
+  if (total >= 5 && pagesWithText <= 2) {
+    return `Only ${pagesWithText} of ${total} pages contain readable text; the rest are images, so this is a scanned PDF. ${advice}`;
+  }
+  return null;
+}

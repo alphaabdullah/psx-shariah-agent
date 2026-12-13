@@ -94,6 +94,7 @@ export default function ShariahList() {
           <p>
             {preview.table.meta.rows} companies read: {preview.table.meta.compliant} compliant, {preview.table.meta.nonCompliant} non-compliant, {preview.table.meta.noOpinion} with no opinion.
           </p>
+          {(preview.notes ?? []).map((n) => <p key={n} className="ok">{n}</p>)}
           {preview.warnings.map((w) => <p key={w} className="warn">{w}</p>)}
           <button onClick={save} disabled={busy}>Save as current list</button>{' '}
           <button className="secondary" onClick={() => setPreview(null)}>Discard</button>
