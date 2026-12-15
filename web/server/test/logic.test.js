@@ -8,9 +8,11 @@ import { extractPages, hasReadableText, readableTextProblem, splitPastedText, fr
 import { parseKmiPages, lookup } from '../src/lib/kmiParser.js';
 import { extractFindings, derive, numbersOnLine } from '../src/lib/reportExtractor.js';
 import { evaluate } from '../src/lib/verdict.js';
-import { buildMetrics, addDocument, emptyDossier, setPosition, removeDocument, safeTicker, pickLatest } from '../src/lib/dossier.js';
+import { buildMetrics, addDocument, emptyDossier, setPosition, removeDocument, safeTicker, pickLatest, confirmationSummary } from '../src/lib/dossier.js';
 import { createMemoryStore } from '../src/store/memoryStore.js';
 import { createFileStore } from '../src/store/fileStore.js';
+import { runChecks, provenFigures, classifyFindings, CONFIRMATION } from '../src/lib/checks.js';
+import { parsePageSpec } from '../src/lib/ocr.js';
 
 const fx = (n) => fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', n));
 
@@ -201,4 +203,136 @@ test('file store: data survives a restart, and a second store reads what the fir
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+test('page specs', () => {
+  assert.deepEqual(parsePageSpec('9-12'), [9, 10, 11, 12]);
+  assert.deepEqual(parsePageSpec('9,11, 9'), [9, 11]);
+  assert.deepEqual(parsePageSpec('5-8', 6), [5, 6]);          // beyond the end of the file
+  assert.deepEqual(parsePageSpec('rubbish'), []);
+  assert.equal(parsePageSpec('1-9999').length, 200);           // guarded against a silly range
+});
+
+test('arithmetic checks catch what OCR gets wrong', () => {
+  const clean = {
+    revenue: { current: 200, prior: 160 }, grossProfit: { current: 60, prior: 50 },
+    profitBeforeTax: { current: 50, prior: 40 }, profitAfterTax: { current: 35, prior: 28 },
+    totalAssets: { current: 500, prior: 450 }, totalEquity: { current: 300, prior: 260 },
+    totalLiabilities: { current: 200, prior: 190 },
+  };
+  assert.deepEqual(runChecks(clean), []);
+
+  const unbalanced = runChecks({ ...clean, totalLiabilities: { current: 150, prior: 190 } });
+  assert.equal(unbalanced[0].level, 'error');
+  assert.match(unbalanced[0].title, /does not balance/);
+
+  const grossTooBig = runChecks({ ...clean, grossProfit: { current: 600, prior: 50 } });
+  assert.ok(grossTooBig.some((p) => p.level === 'error' && /Gross profit is larger/.test(p.title)));
+
+  const taxed = runChecks({ ...clean, profitAfterTax: { current: 80, prior: 28 } });
+  assert.ok(taxed.some((p) => /higher than profit before tax/.test(p.title)));
+
+  // The MIIETF failure: one year's figure dropped, leaving a single number that looks current.
+  const dropped = runChecks({ ...clean, eps: { current: 6030717 } });
+  assert.ok(dropped.some((p) => p.level === 'warning' && /Only one figure found/.test(p.title)));
+
+  // A misread digit that multiplies a figure tenfold.
+  const jumped = runChecks({ ...clean, revenue: { current: 2000, prior: 160 } });
+  assert.ok(jumped.some((p) => /more than tenfold/.test(p.title)));
+
+  // Checks stay quiet when the figures they need are absent.
+  assert.deepEqual(runChecks({ revenue: { current: 200, prior: 160 } }), []);
+});
+
+
+test('extractor does not mistake cash-flow lines for the year\'s profit', () => {
+  const page = [
+    'INCOME STATEMENT',
+    'Net income from operating activities during the year 264,439,596 65,848,584',
+    'Net income for the year after taxation 532,408,415 104,092,696',
+  ].join('\n');
+  const { findings } = extractFindings([page]);
+  const pat = findings.find((f) => f.metric === 'profitAfterTax');
+  assert.equal(pat.current, 532408415, 'must take the year\'s profit, not the operating subtotal');
+});
+
+test('extractor takes closing cash, not the opening balance', () => {
+  const page = [
+    'STATEMENT OF CASH FLOWS',
+    'Cash and cash equivalents at beginning of the year 10,324,880 1,948,587',
+    'Cash and cash equivalents at the end of the year 5 96,227,406 10,324,880',
+  ].join('\n');
+  const cash = extractFindings([page]).findings.find((f) => f.metric === 'cash');
+  assert.equal(cash.current, 96227406);
+});
+
+test('extractor copes with fund wording and OCR specks at the start of a line', () => {
+  const page = [
+    'STATEMENT OF ASSETS AND LIABILITIES',
+    'TOTAL ASSETS 2,079,437,052 355,249,601',
+    ', TOTAL LIABILITIES 94,375,802 9,660,481',   // the comma is OCR noise
+    'NET ASSETS 1,985,061,250 345,589,120',       // a fund\'s word for equity
+    'NET ASSET VALUE PER UNIT 17.23 13.36',
+  ].join('\n');
+  const { findings } = extractFindings([page]);
+  const get = (m) => findings.find((f) => f.metric === m);
+  assert.equal(get('totalAssets').current, 2079437052);
+  assert.equal(get('totalLiabilities').current, 94375802);
+  assert.equal(get('totalEquity').current, 1985061250, 'net assets, not net asset value per unit');
+});
+
+
+test('figures that prove each other need no review; the rest do', () => {
+  // The real MIIETF numbers: assets = equity + liabilities exactly.
+  const findings = [
+    { metric: 'totalAssets', current: 2079437052, currentPkr: 2079437052, confidence: 'low' },
+    { metric: 'totalEquity', current: 1985061250, currentPkr: 1985061250, confidence: 'low' },
+    { metric: 'totalLiabilities', current: 94375802, currentPkr: 94375802, confidence: 'low' },
+    { metric: 'profitAfterTax', current: 532408415, currentPkr: 532408415, confidence: 'low' },
+  ];
+  assert.deepEqual([...provenFigures(Object.fromEntries(findings.map((f) => [f.metric, f])))].sort(),
+    ['totalAssets', 'totalEquity', 'totalLiabilities']);
+
+  const classified = classifyFindings(findings, { fromOcr: true });
+  const by = Object.fromEntries(classified.map((f) => [f.metric, f]));
+  assert.equal(by.totalAssets.confirmation, CONFIRMATION.CROSS_CHECKED);
+  assert.equal(by.totalAssets.needsReview, false);
+  assert.equal(by.profitAfterTax.confirmation, CONFIRMATION.UNCHECKED);
+  assert.equal(by.profitAfterTax.needsReview, true);
+
+  // A balance sheet that does not balance proves nothing.
+  const wrong = classifyFindings(findings.map((f) => (
+    f.metric === 'totalLiabilities' ? { ...f, current: 1, currentPkr: 1 } : f
+  )), { fromOcr: true });
+  assert.ok(wrong.every((f) => f.needsReview), 'nothing is proven when the identity fails');
+});
+
+test('a text PDF read on an exact label needs no review; OCR always does', () => {
+  const finding = [{ metric: 'revenue', current: 195310, currentPkr: 195310000, confidence: 'high' }];
+  assert.equal(classifyFindings(finding, { fromOcr: false })[0].confirmation, CONFIRMATION.EXACT_MATCH);
+  assert.equal(classifyFindings(finding, { fromOcr: false })[0].needsReview, false);
+  assert.equal(classifyFindings(finding, { fromOcr: true })[0].needsReview, true);
+});
+
+test('the server decides what counts as proven, not the browser', () => {
+  const items = [
+    { metric: 'totalAssets', current: 500, unit: 'million', keep: true },
+    { metric: 'totalEquity', current: 300, unit: 'million', keep: true },
+    { metric: 'totalLiabilities', current: 200, unit: 'million', keep: true },
+    // the page claims these are proven; nothing proves them, so they must be downgraded
+    { metric: 'cash', current: 25, unit: 'million', keep: true, confirmation: 'cross-checked' },
+    { metric: 'operatingCashFlow', current: 48, unit: 'million', keep: true, confirmation: 'exact-match' },
+    { metric: 'profitAfterTax', current: 35, unit: 'million', keep: true, confirmation: 'reviewed' },
+  ];
+  const { metrics } = buildMetrics(items);
+  assert.equal(metrics.totalAssets.confirmation, CONFIRMATION.CROSS_CHECKED, 'proven by the balance sheet');
+  assert.equal(metrics.cash.confirmation, CONFIRMATION.UNCHECKED, 'a claim of proof is not proof');
+  assert.equal(metrics.operatingCashFlow.confirmation, CONFIRMATION.UNCHECKED);
+  assert.equal(metrics.profitAfterTax.confirmation, CONFIRMATION.REVIEWED, 'you may say you looked');
+  assert.ok(metrics.totalAssets.confirmedAt, 'when it was confirmed is recorded');
+
+  assert.deepEqual(confirmationSummary(metrics), {
+    'cross-checked': 3, 'exact-match': 0, reviewed: 1, unchecked: 2, total: 6, trusted: 4,
+  });
 });

@@ -36,7 +36,7 @@ table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); font-weight: 600; font-size: 12px; }
 tr.off { opacity: .45; }
-.small { font-size: 12px; color: var(--muted); max-width: 320px; word-break: break-word; }
+.small { font-size: 12px; color: var(--muted); min-width: 300px; max-width: 460px; word-break: break-word; }
 .muted { color: var(--muted); }
 .error { color: var(--bad); background: var(--badbg); padding: 8px 12px; border-radius: 7px; }
 .warn { color: var(--ok); background: var(--okbg); padding: 8px 12px; border-radius: 7px; margin: 8px 0; }
@@ -61,3 +61,25 @@ summary { cursor: pointer; color: var(--accent); }
 
 .banner { margin: 0; padding: 10px 16px; background: var(--bad); color: #fff; font-weight: 600; text-align: center; }
 .banner code { background: rgba(0,0,0,.25); padding: 1px 6px; border-radius: 4px; }
+
+.panel.inner { background: var(--bg); margin-top: 14px; }
+.working { color: var(--accent); font-weight: 600; }
+.crop { display: block; margin-top: 6px; width: 100%; min-width: 260px; border: 1px solid var(--line); border-radius: 4px; background: #fff; cursor: zoom-in; }
+.crop:hover { border-color: var(--accent); }
+.checks { border-radius: 8px; padding: 12px 14px; margin: 12px 0; }
+.checks.bad { background: var(--badbg); color: var(--bad); }
+.checks.warn { background: var(--okbg); color: var(--ok); }
+.checks ul { margin: 8px 0 0; padding-left: 0; list-style: none; }
+.checks li { margin-bottom: 6px; line-height: 1.45; }
+.suggestion { margin-top: 12px; padding: 10px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.suggestion ul { margin: 6px 0; padding-left: 18px; }
+button.link.plain { color: var(--accent); text-decoration: underline; font-size: inherit; }
+
+.unitbar { align-items: center; gap: 14px; padding: 10px 12px; margin: 12px 0; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.unitbar .muted { flex: 1; min-width: 240px; font-size: 13px; }
+
+.confirmed { background: var(--goodbg); color: var(--good); border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
+.confirmed ul { margin: 8px 0 0; padding-left: 0; list-style: none; font-size: 14px; }
+.confirmed li { padding: 2px 0; }
+.needs { background: var(--okbg); color: var(--ok); border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
+.save-note { margin-top: 10px; max-width: 620px; }

@@ -1,0 +1,10 @@
+{
+  "watch": [
+    "server/src"
+  ],
+  "ext": "js,json",
+  "ignore": [
+    "server/src/**/*.test.js"
+  ],
+  "delay": "300"
+}

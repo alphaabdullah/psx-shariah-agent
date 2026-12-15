@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { METRIC_KEYS, PER_SHARE_METRICS, METRICS, withPkr } from './reportExtractor.js';
+import { CONFIRMATION, provenFigures } from './checks.js';
 
 export const VALID_UNITS = ['thousand', 'million', 'billion', 'crore', 'rupees'];
 export const TICKER_RE = /^[A-Z0-9_-]{1,12}$/;
@@ -68,9 +69,34 @@ export function buildMetrics(items = []) {
       scope: String(item.scope ?? 'standalone'),
       confidence: String(item.confidence ?? 'manual'),
       perShare,
+      // How this number came to be trusted. The browser may only claim 'reviewed' (you looked at
+      // it) or 'unchecked'; 'cross-checked' is worked out again on the server below, because a
+      // claim of proof has to be proof, not something the page asserted.
+      confirmation: item.confirmation === CONFIRMATION.REVIEWED
+        ? CONFIRMATION.REVIEWED
+        : (item.manual ? CONFIRMATION.REVIEWED : CONFIRMATION.UNCHECKED),
+      confirmedAt: new Date().toISOString(),
     });
   }
+  // Figures that prove each other need no human confirmation, so upgrade them here where the
+  // whole set is visible. Done last, and on the server, so it cannot be claimed from the browser.
+  for (const metric of provenFigures(metrics)) {
+    if (metrics[metric] && metrics[metric].confirmation === CONFIRMATION.UNCHECKED) {
+      metrics[metric].confirmation = CONFIRMATION.CROSS_CHECKED;
+    }
+  }
   return { metrics, problems };
+}
+
+/** Summary of how well confirmed a saved document is. */
+export function confirmationSummary(metrics = {}) {
+  const counts = { 'cross-checked': 0, 'exact-match': 0, reviewed: 0, unchecked: 0 };
+  for (const figure of Object.values(metrics)) {
+    const level = figure?.confirmation ?? CONFIRMATION.UNCHECKED;
+    if (level in counts) counts[level] += 1;
+  }
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  return { ...counts, total, trusted: total - counts.unchecked };
 }
 
 /** Add a document; the same kind + period replaces the older copy instead of duplicating it. */

@@ -34,7 +34,7 @@ export function createApp({ store, fetchImpl = fetch, clientDir = null }) {
 
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'No such API route.')));
 
-  // In production the built React app is served by this same server.
+  // The built React app is served by this same server, on the same port, always.
   if (clientDir && fs.existsSync(path.join(clientDir, 'index.html'))) {
     app.use(express.static(clientDir));
     // Any other address (e.g. /shariah) is a React page, so send index.html and let React decide.

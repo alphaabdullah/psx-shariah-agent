@@ -9,10 +9,11 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { createFileStore } from './store/fileStore.js';
 import { createMemoryStore } from './store/memoryStore.js';
+import { stopOcr } from './lib/ocr.js';
 
-// Port: --port 5050 on the command line, or PORT in .env, otherwise 5000.
+// Port: --port 5060 on the command line, or PORT in .env, otherwise 5050.
 const portFlag = process.argv.indexOf('--port');
-const PORT = Number(portFlag !== -1 ? process.argv[portFlag + 1] : process.env.PORT) || 5000;
+const PORT = Number(portFlag !== -1 ? process.argv[portFlag + 1] : process.env.PORT) || 5050;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const clientDir = path.resolve(here, '../../client/dist');
@@ -56,6 +57,10 @@ if (useMemory) {
 // which would print "running" over a server that never started. The 'listening' event is accurate.
 const server = createApp({ store, clientDir }).listen(PORT);
 
+// Reading a scanned report can take a minute or two, so allow long requests.
+server.requestTimeout = 15 * 60 * 1000;
+server.headersTimeout = 15 * 60 * 1000 + 5000;
+
 server.on('listening', () => {
   console.log(`PSX Research Desk running on http://localhost:${PORT}`);
 });
@@ -64,8 +69,17 @@ server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
     console.error(`\nPort ${PORT} is already being used by another program, so this site cannot start there.`);
     console.error('Run it on a different port instead, for example:');
-    console.error('  npm start -- --port 5050      (then open http://localhost:5050)\n');
+    console.error('  npm start -- --port 5060      (then open http://localhost:5060)\n');
     process.exit(1);
   }
   throw err;
 });
+
+// Ctrl+C: close tidily, including the OCR engine's background thread.
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, async () => {
+    server.close();
+    await stopOcr();
+    process.exit(0);
+  });
+}

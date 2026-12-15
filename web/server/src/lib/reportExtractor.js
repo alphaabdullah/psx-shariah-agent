@@ -28,8 +28,11 @@ export const METRICS = {
     stmt: 'pl', label: 'Profit after tax',
     pats: [
       /^(?:net\s+)?(?:profit|loss|\(loss\)|\(loss\)\s*\/\s*profit|profit\s*\/\s*\(loss\))\s+(?:for\s+the\s+(?:year|period)|after\s+tax(?:ation)?)\b/,
+      /^net\s+income\s+for\s+the\s+(?:year|period)\b/,
       /^net\s+(?:profit|income)\b/, /^profit\s+after\s+tax/,
     ],
+    // "Net income from operating activities" is a cash-flow subtotal, not the year's profit.
+    not: /\b(?:from|used\s+in|generated\s+from|provided\s+by)\s+(?:\(?used\)?\s+)?(?:operating|investing|financing)\s+activities/,
   },
   eps: {
     stmt: 'pl', label: 'Earnings per share', perShare: true,
@@ -40,7 +43,8 @@ export const METRICS = {
   totalEquity: {
     stmt: 'bs', label: 'Total equity',
     pats: [/^total\s+(?:shareholders['’]?\s+)?equity\b(?!\s+and\s+liabilities)/, /^shareholders['’]?\s+equity\b/,
-      /^total\s+equity\b(?!\s+and\s+liabilities)/],
+      /^total\s+equity\b(?!\s+and\s+liabilities)/,
+      /^net\s+assets\b(?!\s+value)/, /^unit\s*holders?['’]?s?\s+fund\b/],
   },
   totalLiabilities: { stmt: 'bs', label: 'Total liabilities', pats: [/^total\s+liabilities\b(?!\s+and)/] },
   longTermBorrowings: {
@@ -54,6 +58,9 @@ export const METRICS = {
   cash: {
     stmt: 'bs', label: 'Cash and bank balances',
     pats: [/^cash\s+and\s+(?:bank\s+balances|cash\s+equivalents|bank)\b/, /^cash\s+and\s+cash\s+equivalents/],
+    // The cash flow statement opens with the balance at the START of the year. That is last
+    // year's closing figure, not this year's, and taking it would be silently wrong.
+    not: /\bat\s+(?:the\s+)?beginning\b/,
   },
   operatingCashFlow: {
     stmt: 'cf', label: 'Operating cash flow',
@@ -66,7 +73,7 @@ export const METRIC_KEYS = [...Object.keys(METRICS), 'dividendPerShare'];
 const STATEMENT_HEADINGS = {
   pl: ['statement of profit or loss', 'profit and loss account', 'income statement',
     'statement of comprehensive income', 'statement of profit and loss'],
-  bs: ['statement of financial position', 'balance sheet'],
+  bs: ['statement of financial position', 'balance sheet', 'statement of assets and liabilities'],
   cf: ['statement of cash flows', 'cash flow statement'],
 };
 const DIVIDEND_RE = /(?:final\s+|interim\s+)?(?:cash\s+)?dividend[^.\n]{0,90}?(?:Rs\.?|PKR)\s*(\d+(?:\.\d+)?)\s*(?:\/-)?\s*(?:per\s+share|\/\s*share)/gi;
@@ -143,9 +150,10 @@ export function extractFindings(pages, prefer = 'standalone') {
       const onStatement = pageKinds.has(spec.stmt);
       if (onStatement && scope !== wanted) return;
       for (const line of text.split('\n')) {
-        const low = line.trim().toLowerCase();
+        const low = line.trim().toLowerCase().replace(/^[^a-z(]+/, '');
         const priority = spec.pats.findIndex((p) => p.test(low));
         if (priority === -1) continue;
+        if (spec.not?.test(low)) continue;
         const nums = numbersOnLine(line);
         if (!nums.length) continue;
         const finding = {
@@ -162,7 +170,7 @@ export function extractFindings(pages, prefer = 'standalone') {
         };
         const key = [onStatement ? 0 : 1, priority, idx];
         if (!best || compareKeys(key, best.key) < 0) best = { key, finding };
-        break; // the first matching line on a page is enough
+        // Keep looking down the page: an exact label often appears below a looser match.
       }
     });
     if (best) findings.push(withPkr(best.finding));
@@ -181,8 +189,12 @@ export function extractFindings(pages, prefer = 'standalone') {
     }));
   }
 
-  for (const f of findings) {
-    if (f.unit == null && !f.perShare) warnings.push(`Unit (thousand/million) not found near ${f.label} on page ${f.page}; confirm it.`);
+  const unitless = findings.filter((f) => f.unit == null && !f.perShare);
+  if (unitless.length) {
+    warnings.push(
+      `No "Rupees in thousand" heading was found, so the unit is unset for: ${unitless.map((f) => f.label).join(', ')}. `
+      + 'Check the heading above the figures in the report. If it shows full rupee amounts with no such heading, choose "rupees".',
+    );
   }
   const found = new Set(findings.map((f) => f.metric));
   const missing = Object.entries(METRICS).filter(([m]) => !found.has(m)).map(([, s]) => s.label);

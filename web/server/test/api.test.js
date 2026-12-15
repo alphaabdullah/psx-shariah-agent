@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { createApp } from '../src/app.js';
 import { createMemoryStore } from '../src/store/memoryStore.js';
+import { stopOcr } from '../src/lib/ocr.js';
 
 const fx = (n) => fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', n));
 let server, base;
@@ -16,7 +17,10 @@ before(async () => {
   await new Promise((r) => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
-after(() => server.close());
+after(async () => {
+  server.close();
+  await stopOcr(); // the OCR worker is a background thread; without this the test run never ends
+});
 
 const send = (p, opts = {}) => fetch(base + p, {
   ...opts,
@@ -74,10 +78,40 @@ test('full flow: import KMI, extract report, save, assess', async () => {
   assert.equal((await send(`/api/dossiers/EFERT/documents/${d.dossier.documents[0].id}`, { method: 'DELETE' })).status, 204);
 });
 
-test('a scanned PDF is refused with an explanation, not an empty result', async () => {
-  const res = await upload('/api/reports/extract', 'scanned_report.pdf');
-  assert.equal(res.status, 422);
-  assert.match((await res.json()).error, /scanned/i);
+test('a scanned PDF is held for OCR instead of being refused', async () => {
+  const res = await upload('/api/reports/extract', 'scanned_statement.pdf');
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.scanned, true);
+  assert.equal(body.pageCount, 2);
+  assert.match(body.reason, /scanned/i);
+  assert.ok(body.uploadId);
+
+  // Pages are required, and must be sane.
+  const none = await send(`/api/reports/${body.uploadId}/ocr`, { method: 'POST', body: {} });
+  assert.equal(none.status, 400);
+  assert.match((await none.json()).error, /which pages/i);
+  assert.equal((await send('/api/reports/nope/ocr', { method: 'POST', body: { pages: '1' } })).status, 404);
+});
+
+// Running the OCR engine needs a language file, so this is opt-in:
+//   OCR_TEST=1 npm test        (downloads ~15 MB the first time)
+test('OCR reads a scanned statement end to end', { skip: !process.env.OCR_TEST }, async () => {
+  const started = await (await upload('/api/reports/extract', 'scanned_statement.pdf')).json();
+  const res = await send(`/api/reports/${started.uploadId}/ocr`, { method: 'POST', body: { pages: '1-2' } });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ocr, true);
+  assert.deepEqual(body.pagesRead, [1, 2]);
+  assert.ok(body.confidence > 50, `confidence was ${body.confidence}`);
+
+  const get = (m) => body.findings.find((f) => f.metric === m);
+  assert.equal(get('revenue').current, 195310);
+  assert.equal(get('profitAfterTax').current, 35000);
+  assert.equal(get('totalAssets').current, 500000);
+  assert.ok(body.findings.every((f) => f.fromOcr && f.confidence === 'low'));
+  assert.ok(get('revenue').crop.startsWith('data:image/png;base64,'), 'each figure carries a picture of its line');
+  assert.match(body.warnings[0], /OCR/);
 });
 
 test('validation errors', async () => {

@@ -14,7 +14,7 @@ You need Node 22.13+ (you have v24). No database to install.
 ```bash
 cd ~/.gemini/antigravity/scratch/psx-shariah-agent/web
 npm run install:all          # once: installs server and client packages
-npm start                    # then open http://localhost:5000
+npm start                    # then open http://localhost:5050
 ```
 
 That is the whole thing. Your Shariah list and company files are saved in `web/data/` and are
@@ -31,21 +31,31 @@ npm run start:nosave         # saves NOTHING (only for trying things out)
 command still works. The website shows a red bar across the top whenever the server is not saving,
 so you can never lose a day's work without having been told.
 
-While you are *changing* the code, use two Git Bash windows instead:
-`npm run dev:server` in one and `npm run dev:client` in the other, then open http://localhost:5173.
+### While you are changing the code
 
-Check everything still works any time: `npm test`.
+```bash
+npm run dev          # then open http://localhost:5050 — the same address as always
+```
 
-### If port 5000 is already taken
-Some other program on your computer may already use port 5000. You will see either a
-"port is already being used" message, or a page at http://localhost:5000 that is not this site.
+One command, one window, one address. It runs the server under **nodemon**, which restarts it when
+a file in `server/src` changes, and rebuilds the website whenever a file in `client/src` changes.
+Refresh the browser to see website changes; server changes need nothing.
+
+- Your saved data survives restarts, and writing to `data/` does not trigger one.
+- `Ctrl+C` once stops both halves.
+
+`npm start` is the same address and the same site; it just builds once and does not watch.
+
+### If port 5050 is already taken
+Some other program on your computer may already use port 5050. You will see either a
+"port is already being used" message, or a page at http://localhost:5050 that is not this site.
 Run it somewhere else instead:
 
 ```bash
-npm start -- --port 5050      # then open http://localhost:5050
+npm start -- --port 5060      # then open http://localhost:5060
 ```
 
-Or set `PORT=5050` in `server/.env` so you do not have to type it each time.
+Or set `PORT=5060` in `server/.env` so you do not have to type it each time.
 
 ### Where your data is kept
 By default, two kinds of plain files in `web/data/`:
@@ -71,7 +81,47 @@ written in `server/src/store/mongoStore.js`.
    heading ("Rupees in thousand" = thousand), then *Save*.
 5. Enter shares owned (0 if only researching) and the price (or *Get live price*). The verdict updates.
 
-Scanned (image-only) PDFs have no text to read, and OCR is not included. Use a text PDF or paste text.
+### Scanned reports
+
+Most PSX annual reports are scans: pictures of pages, with no text inside. The app handles these.
+When you choose one it says so, and asks which pages hold the statements. Type them in (`9-12`, or
+`14,15,18`), or press **Find them for me** and it reads every page quickly and tells you where the
+statements are. It then reads only those pages, and shows each figure beside a **picture of the line
+it was read from**, so you check against the scan rather than against text that might be wrong.
+
+Use the page numbers your PDF reader shows, not the numbers printed on the pages.
+
+The first scanned report needs an internet connection once, to fetch a 15 MB language file. After
+that it works offline.
+
+### How reliable is this? (read this part)
+
+Reading numbers off a picture is never exact. Measured on a real PSX fund report:
+
+| | |
+|---|---|
+| Individual figures read correctly, clean scan | **95–98%** |
+| Reports where all ~12 needed figures are right first time | **roughly 60%** |
+| Wrong figure reaching a verdict **without you being warned** | **low single digits** |
+
+That middle row is the honest one. Twelve figures at 96% each means something is wrong in about
+four reports in ten. The third row is low only because two safeguards sit between OCR and a verdict:
+
+1. **Arithmetic checks.** Total assets must equal equity plus liabilities. Gross profit cannot exceed
+   revenue. Profit after tax cannot exceed profit before tax. A figure found for one year when every
+   other line has two is flagged, because the single number is usually last year's about to be taken
+   for this year's. On the test report these caught both OCR errors with no human looking.
+2. **You confirm every figure**, against the cropped picture, before anything is saved.
+
+Two real errors from one page of a real report, for calibration: a dividend figure of 30,694,655 was
+dropped entirely, leaving the prior year's number in its place; and 264,439,596 was read as
+264,439,595. The first would have been costly and invisible. The arithmetic caught it.
+
+Scan quality drives all of this. Straight, typed, clean scans do well. Faint photocopies and phone
+photos do much worse, and then the checks fire constantly.
+
+If you want fewer corrections, Google Cloud Vision reads scans considerably better. Swapping it in
+means changing one file, `server/src/lib/ocr.js`, since nothing else knows where the text came from.
 
 ## What each part is (plain English)
 

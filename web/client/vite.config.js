@@ -1,8 +1,14 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// In development the browser talks to Vite (port 5173) and Vite forwards /api calls to the Express server (port 5000).
+// While developing, the browser talks to Vite on port 5173 and Vite passes anything starting with
+// /api through to the Express server. API_PORT must match the port the server is started on.
+const apiPort = process.env.API_PORT || 5050;
+
 export default defineConfig({
   plugins: [react()],
-  server: { proxy: { '/api': 'http://localhost:5000' } },
+  server: {
+    port: 5173,
+    proxy: { '/api': `http://localhost:${apiPort}` },
+  },
 });

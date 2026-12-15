@@ -4,8 +4,10 @@ import { HttpError } from '../lib/http.js';
 import { lookup } from '../lib/kmiParser.js';
 import { derive } from '../lib/reportExtractor.js';
 import { evaluate } from '../lib/verdict.js';
+import { runChecks } from '../lib/checks.js';
 import {
   safeTicker, emptyDossier, buildMetrics, addDocument, removeDocument, setPosition, pickLatest, periodYear,
+  confirmationSummary,
 } from '../lib/dossier.js';
 
 function tickerParam(req) {
@@ -18,7 +20,7 @@ function tickerParam(req) {
 function present(dossier) {
   const documents = [...dossier.documents]
     .sort((a, b) => periodYear(b.period) - periodYear(a.period) || b.added.localeCompare(a.added))
-    .map((d) => ({ ...d, summary: derive(d.metrics) }));
+    .map((d) => ({ ...d, summary: derive(d.metrics), confirmation: confirmationSummary(d.metrics) }));
   return { ...dossier, documents };
 }
 
@@ -47,7 +49,10 @@ export function dossierRoutes({ store }) {
     const current = (await store.getDossier(ticker)) ?? emptyDossier(ticker);
     const { dossier, doc } = addDocument(current, { kind, period, filename, scope: scope === 'consolidated' ? 'consolidated' : 'standalone', metrics });
     await store.saveDossier(dossier);
-    res.status(201).json({ document: { ...doc, summary: derive(doc.metrics) } });
+    res.status(201).json({
+      document: { ...doc, summary: derive(doc.metrics), confirmation: confirmationSummary(doc.metrics) },
+      checks: runChecks(doc.metrics),
+    });
   });
 
   router.delete('/:ticker/documents/:id', async (req, res) => {

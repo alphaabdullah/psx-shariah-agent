@@ -10,9 +10,16 @@
     "demo": "npm run build && npm run serve --prefix server --",
     "start:mongo": "npm run build && npm run serve:mongo --prefix server --",
     "start:nosave": "npm run build && npm run serve:memory --prefix server --",
-    "dev:server": "npm run dev --prefix server",
-    "dev:client": "npm run dev --prefix client",
+    "dev": "concurrently -n website,server -c cyan,green \"npm:dev:client\" \"npm:dev:server\"",
+    "dev:server": "nodemon server/src/index.js",
+    "dev:client": "npm run watch --prefix client",
     "test": "npm test --prefix server"
   },
-  "engines": { "node": ">=22.13" }
+  "engines": {
+    "node": ">=22.13"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "nodemon": "^3.1.14"
+  }
 }
