@@ -71,8 +71,17 @@ class ShariahComplianceEngine:
         kmi_all_share_tickers: set[str],
         kmi_30_tickers: set[str] | None = None,
         sector_override: str = "",
+        official_status: str | None = None,
+        official_source: str = "",
     ) -> ShariahResult:
-        """Evaluate all 6 PSX-KMI screens + official KMI All-Share index membership."""
+        """Evaluate all 6 PSX-KMI screens + official KMI All-Share index membership.
+
+        When ``official_status`` is given (from the PSX notice imported on the website) it decides
+        the outcome, because that notice is the published authority and includes exceptions PSX
+        grants to particular companies. The agent still runs its own screens, and any place where
+        its stricter rules disagree is recorded in ``disagreements`` so nothing is hidden.
+        ``official_status`` is PSX's wording: "Compliant", "Non-Compliant" or "No opinion".
+        """
         symbol = ticker.upper().strip()
         metrics.compute_ratios()
         reasons: list[str] = []
@@ -193,6 +202,32 @@ class ShariahComplianceEngine:
 
         purification_ratio = round(max(0.0, nc_inc_pct or 0.0), 4)
 
+        # PSX's published verdict decides. Keep a note of wherever our own rules would differ.
+        verdict_source = "computed"
+        disagreements: list[str] = []
+        official = (official_status or "").strip().lower()
+        if official:
+            verdict_source = official_source or "PSX notice"
+            own_status = status
+            if official == "compliant":
+                is_compliant, status = True, ShariahStatus.COMPLIANT
+            elif official in {"non-compliant", "noncompliant"}:
+                is_compliant, status = False, ShariahStatus.NON_COMPLIANT
+            elif official in {"no opinion", "unknown"}:
+                is_compliant, status = False, ShariahStatus.REVIEW_NEEDED
+                reasons.append("The PSX notice gives no Shariah opinion for this company.")
+            else:
+                verdict_source = "computed"
+
+            if verdict_source != "computed" and own_status != status:
+                breaches = [r for r in reasons if "limit" in r or "unavailable" in r]
+                detail = f" Our rules said {own_status.value}" + (
+                    f": {breaches[0]}" if breaches else "."
+                )
+                disagreements.append(
+                    f"{verdict_source} says {official_status}, which is being followed.{detail}"
+                )
+
         return ShariahResult(
             ticker=symbol,
             is_compliant=is_compliant,
@@ -210,5 +245,7 @@ class ShariahComplianceEngine:
             non_compliant_income_pct=round(nc_inc_pct, 2) if nc_inc_pct is not None else None,
             illiquid_assets_pct=round(illiquid_pct, 2) if illiquid_pct is not None else None,
             purification_ratio_pct=purification_ratio,
+            source=verdict_source,
+            disagreements=disagreements,
             failure_reasons=reasons,
         )

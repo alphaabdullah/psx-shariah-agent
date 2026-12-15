@@ -198,6 +198,11 @@ class ShariahResult:
     illiquid_assets_pct: float | None
     purification_ratio_pct: float
     failure_reasons: list[str] = field(default_factory=list)
+    # Where the verdict came from: the PSX notice you imported, or the agent's own rules.
+    source: str = "computed"
+    # Lines describing where the agent's own rules disagree with PSX's published verdict.
+    # PSX decides; these exist so a disagreement is visible rather than silently overruled.
+    disagreements: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)

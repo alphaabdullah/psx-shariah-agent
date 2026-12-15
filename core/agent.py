@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 
 from core.market_calendar import PSXMarketCalendar, now_pkt
@@ -28,6 +29,7 @@ from portfolio.purification import DividendPurifier
 from portfolio.rule_engine import RuleEngine
 from screener.fundamental_scorer import FundamentalScorer
 from screener.shariah_filter import ShariahComplianceEngine
+from storage.documents import Dossier, DocumentStoreError, KmiList, load_dossiers, load_kmi_list
 from screener.trend_analyzer import TrendAnalyzer
 from scrapers.base import ResilientHttpClient
 from scrapers.psx_portal import PSXPortalScraper
@@ -113,6 +115,10 @@ class PSXInvestmentAgent:
 
         scrape_cfg = config.get("scraping", {})
         ttl_cfg = scrape_cfg.get("cache_ttl_minutes", {})
+        # PSX is the only working source. scstrade is unreachable and sarmaaya returns no price,
+        # so calling them cost ~8 seconds a ticker and raised a warning every time. Set this to
+        # true in config.yaml if either ever comes back.
+        self.use_secondary_sources = bool(scrape_cfg.get("use_secondary_sources", False))
         if psx_scraper is None or scs_scraper is None or sarmaaya_scraper is None:
             http_client = ResilientHttpClient(
                 cache_dir=scrape_cfg.get("cache_dir", ".cache/market_data"),
@@ -148,6 +154,7 @@ class PSXInvestmentAgent:
 
         di_cfg = config.get("data_integrity", {})
         self.validator = DataIntegrityValidator(
+            min_price_sources=int(di_cfg.get("min_price_sources", 1)),
             max_price_discrepancy_pct=float(di_cfg.get("max_price_discrepancy_pct", 1.5)),
             max_unverified_daily_move_pct=float(
                 di_cfg.get("max_unverified_daily_move_pct", 20.0)
@@ -155,6 +162,16 @@ class PSXInvestmentAgent:
             max_quote_age_hours=int(di_cfg.get("max_quote_age_hours", 72)),
         )
         self.shariah_engine = ShariahComplianceEngine(config.get("shariah", {}))
+
+        # Documents confirmed on the website (web/data). These beat anything scraped.
+        docs_cfg = config.get("documents", {})
+        self.web_data_dir = Path(docs_cfg.get("web_data_dir", "web/data"))
+        self.prefer_uploaded_kmi = bool(docs_cfg.get("prefer_uploaded_kmi_notice", True))
+        self.kmi_stale_after_months = float(docs_cfg.get("kmi_notice_stale_after_months", 7))
+        self.kmi_list: KmiList | None = None
+        self.dossiers: dict[str, Dossier] = {}
+        self.evidence_levels: dict[str, str] = {}
+        self.document_warnings: list[str] = []
         strat_cfg = config.get("strategy", {})
         self.scorer = FundamentalScorer(strat_cfg)
         self.rule_engine = RuleEngine(strat_cfg)
@@ -172,6 +189,138 @@ class PSXInvestmentAgent:
             )
             for item in config.get("watchlist", [])
         ]
+
+    def _load_shariah_list(self) -> tuple[set[str], set[str]]:
+        """Shariah list for this run.
+
+        Preference order: the PSX notice you imported on the website, then scraping. The notice is
+        an official document you checked yourself, so it outranks anything a portal reports. Any
+        problem is collected in ``self.document_warnings`` and ends up in the Sheet rather than
+        being swallowed.
+        """
+        self.kmi_list = None
+        self.document_warnings = []
+        kmi_path = self.web_data_dir / "kmi.json"
+
+        if self.prefer_uploaded_kmi:
+            try:
+                loaded = load_kmi_list(kmi_path)
+            except DocumentStoreError as exc:
+                loaded = None
+                self.document_warnings.append(f"Could not read the imported KMI notice: {exc}")
+                logger.warning("KMI notice unreadable at %s: %s", kmi_path, exc)
+
+            if loaded is not None:
+                self.kmi_list = loaded
+                age = loaded.age_days()
+                logger.info(
+                    "Shariah list from your imported notice %s (%s), %d companies.",
+                    loaded.notice_no or "(no number)", loaded.accounts_period or "period unknown",
+                    len(loaded.companies),
+                )
+                if loaded.is_stale(self.kmi_stale_after_months):
+                    self.document_warnings.append(
+                        f"The imported KMI notice {loaded.notice_no} was saved {age} days ago. "
+                        f"PSX re-composes roughly twice a year, so import the latest notice."
+                    )
+                return set(loaded.compliant_tickers), set(loaded.kmi_30)
+
+            self.document_warnings.append(
+                f"No confirmed KMI notice found at {kmi_path}; falling back to scraped index "
+                "membership, which carries no ratios and no PSX verdict."
+            )
+
+        kmi_all, kmi_30 = self.psx.fetch_kmi_constituents()
+        logger.info("Shariah list scraped from PSX: %d All Share, %d KMI-30.", len(kmi_all), len(kmi_30))
+        return kmi_all, kmi_30
+
+    def _load_dossiers(self) -> None:
+        """Load the company figures you confirmed on the website.
+
+        Only figures marked confirmed are used. A figure is confirmed when the arithmetic proves
+        it, when it came from a text PDF where nothing could be misread, or when you looked at it
+        and said so. Anything else is read, reported, and then ignored.
+        """
+        self.dossiers = {}
+        self.evidence_levels = {}
+        if not self.prefer_uploaded_kmi:
+            return
+        folder = self.web_data_dir / "dossiers"
+        try:
+            self.dossiers = load_dossiers(folder)
+        except DocumentStoreError as exc:
+            self.document_warnings.append(f"Could not read a saved company file: {exc}")
+            logger.warning("Dossier unreadable in %s: %s", folder, exc)
+            return
+
+        for ticker, dossier in sorted(self.dossiers.items()):
+            confirmed = len(dossier.confirmed_figures())
+            unchecked = dossier.unchecked_count()
+            if confirmed:
+                logger.info("%s: %d confirmed figures from your reports.", ticker, confirmed)
+            if unchecked:
+                message = (
+                    f"{ticker}: {unchecked} figure(s) from your reports are not confirmed, so they "
+                    f"are being ignored. Open the company on the website and confirm them."
+                )
+                self.document_warnings.append(message)
+                logger.info(message)
+
+    def _apply_confirmed_figures(self, ticker: str, metrics: FinancialMetrics) -> str:
+        """Overlay the figures you confirmed. Returns the evidence level for this company.
+
+        Only figures that map onto something the agent already understands are applied. Which
+        report figures should drive the buy and sell rules is still an open question, so nothing
+        here invents a new rule.
+        """
+        dossier = self.dossiers.get(ticker)
+        confirmed = dossier.confirmed_figures() if dossier else {}
+        if not confirmed:
+            self.evidence_levels[ticker] = "Scraped only"
+            return "Scraped only"
+
+        def value(name: str) -> float | None:
+            figure = confirmed.get(name)
+            return figure.value if figure else None
+
+        total_assets = value("totalAssets")
+        if total_assets is not None:
+            metrics.total_assets = total_assets
+
+        borrowings = [value("longTermBorrowings"), value("shortTermBorrowings")]
+        if any(v is not None for v in borrowings):
+            metrics.interest_bearing_debt = sum(v for v in borrowings if v is not None)
+
+        revenue = value("revenue")
+        if revenue is not None:
+            metrics.total_revenue = revenue
+
+        document = dossier.latest("annual") or dossier.latest("quarterly")
+        label = f"your {document.kind} report {document.period}" if document else "your reports"
+        metrics.source = f"{metrics.source}+{label}" if metrics.source else label
+        self.evidence_levels[ticker] = "Document-confirmed"
+        return "Document-confirmed"
+
+    def _apply_notice_ratios(self, ticker: str, metrics: FinancialMetrics) -> None:
+        """Overlay the notice's published ratios onto whatever was scraped.
+
+        The notice is PSX's own filing-based calculation, so where it has a number it replaces the
+        scraped one and the metric records where it came from.
+        """
+        company = self.kmi_list.get(ticker) if self.kmi_list else None
+        if company is None:
+            return
+        for attr, value in (
+            ("debt_to_assets_pct", company.debt_to_assets_pct),
+            ("non_compliant_investments_pct", company.non_compliant_investments_pct),
+            ("non_compliant_income_pct", company.non_compliant_income_pct),
+            ("illiquid_assets_pct", company.illiquid_assets_pct),
+            ("net_liquid_assets_per_share", company.net_liquid_assets_per_share),
+        ):
+            if value is not None:
+                setattr(metrics, attr, value)
+        notice = self.kmi_list.notice_no or "KMI notice"
+        metrics.source = f"{metrics.source}+{notice}" if metrics.source else notice
 
     @staticmethod
     def _run_type_for_mode(mode: RunMode) -> RunType:
@@ -232,7 +381,9 @@ class PSXInvestmentAgent:
             )
 
         # Step 3: Scrape & Cross-Validate Market Data
-        kmi_all, kmi_30 = self.psx.fetch_kmi_constituents()
+        # The Shariah list comes from the notice you confirmed on the website when there is one.
+        kmi_all, kmi_30 = self._load_shariah_list()
+        self._load_dossiers()
         announcements = self.psx.fetch_announcements()
 
         watchlist_map = {w.ticker: w for w in self.watchlist}
@@ -250,8 +401,8 @@ class PSXInvestmentAgent:
 
         for ticker in all_tickers:
             q_psx = self.psx.fetch_quote(ticker)
-            q_scs = self.scs.fetch_quote(ticker)
-            q_sar = self.sarmaaya.fetch_quote(ticker)
+            q_scs = self.scs.fetch_quote(ticker) if self.use_secondary_sources else None
+            q_sar = self.sarmaaya.fetch_quote(ticker) if self.use_secondary_sources else None
             quotes = [q for q in (q_psx, q_scs, q_sar) if q is not None]
 
             val = self.validator.validate_ticker(
@@ -271,16 +422,19 @@ class PSXInvestmentAgent:
                 best_quote.price = consensus_price
                 quotes_by_ticker[ticker] = best_quote
 
-            m_sar = self.sarmaaya.fetch_shariah_and_fundamentals(ticker)
-            m_scs = self.scs.fetch_fundamentals(ticker)
+            m_sar = self.sarmaaya.fetch_shariah_and_fundamentals(ticker) if self.use_secondary_sources else None
+            m_scs = self.scs.fetch_fundamentals(ticker) if self.use_secondary_sources else None
             m_dps = self.psx.fetch_fundamentals_fallback(ticker)
             entry = watchlist_map.get(
                 ticker,
                 WatchlistEntry(ticker=ticker, name=ticker, sector=(best_quote.sector if best_quote and best_quote.sector else "")),
             )
             merged_metrics = _merge_metrics(ticker, entry.sector, m_sar, m_scs, m_dps)
+            self._apply_notice_ratios(ticker, merged_metrics)
+            self._apply_confirmed_figures(ticker, merged_metrics)
             metrics_map[ticker] = merged_metrics
 
+            notice_row = self.kmi_list.get(ticker) if self.kmi_list else None
             sh_res = self.shariah_engine.evaluate(
                 ticker=ticker,
                 metrics=merged_metrics,
@@ -288,7 +442,13 @@ class PSXInvestmentAgent:
                 kmi_all_share_tickers=kmi_all,
                 kmi_30_tickers=kmi_30,
                 sector_override=entry.sector,
+                official_status=notice_row.status if notice_row else None,
+                official_source=(
+                    f"PSX notice {self.kmi_list.notice_no}" if notice_row and self.kmi_list else ""
+                ),
             )
+            for note in sh_res.disagreements:
+                logger.info("%s: %s", ticker, note)
             shariah_results[ticker] = sh_res
 
             if ticker in watchlist_map and best_quote is not None and consensus_price > 0:

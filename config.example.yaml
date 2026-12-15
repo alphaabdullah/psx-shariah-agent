@@ -22,6 +22,10 @@ google_sheets:
   abort_on_failure: true
 
 scraping:
+  # PSX is the only working price source. scstrade.com is unreachable and sarmaaya returns no
+  # price, so calling them cost about 8 seconds per ticker and raised a warning every time.
+  # Set this to true if either ever starts working again.
+  use_secondary_sources: false
   cache_dir: ".cache/market_data"
   cache_ttl_minutes:
     quote: 15
@@ -36,9 +40,27 @@ scraping:
   playwright_headless: true
 
 data_integrity:
+  # Warn only when fewer than this many price sources answer. With PSX as the sole source, 1.
+  min_price_sources: 1
   max_price_discrepancy_pct: 1.5       # >1.5% diff across sources triggers DATA_INTEGRITY_WARNING
   max_unverified_daily_move_pct: 20.0  # >20% 1-day move without verified corporate action triggers warning
   max_quote_age_hours: 72              # Stale quote threshold (covers standard weekends)
+
+# ---------------------------------------------------------------------------
+# Documents you confirmed on the PSX Research Desk website (web/).
+# These outrank anything scraped: you checked them against the official PDF.
+# The website only needs to be running while you are uploading; the agent reads
+# the files it leaves behind.
+# ---------------------------------------------------------------------------
+documents:
+  # Where the website saves what you confirm. Relative to this project folder.
+  web_data_dir: "web/data"
+  # Use the KMI notice you imported as the Shariah list. Scraping is the fallback
+  # when no notice has been imported yet.
+  prefer_uploaded_kmi_notice: true
+  # PSX re-composes the index roughly twice a year. Warn once the notice is older
+  # than this, because Shariah status may have changed.
+  kmi_notice_stale_after_months: 7
 
 shariah:
   require_kmi_all_share: true

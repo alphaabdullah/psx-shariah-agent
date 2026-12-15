@@ -212,6 +212,10 @@ def build_agent(
 
     if mode == RunMode.TEST and not use_live_in_test:
         watchlist = config.get("watchlist", [])
+        # An offline dry run must give the same answer every time, so it uses the built-in
+        # fixtures only and ignores whatever you have imported on the website. Add --live-scrape
+        # to exercise the real path, including the KMI notice in web/data.
+        config = {**config, "documents": {**config.get("documents", {}), "prefer_uploaded_kmi_notice": False}}
         return PSXInvestmentAgent(
             config=config,
             ledger=ledger,

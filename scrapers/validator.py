@@ -20,7 +20,12 @@ class DataIntegrityValidator:
         max_price_discrepancy_pct: float = 1.5,
         max_unverified_daily_move_pct: float = 20.0,
         max_quote_age_hours: int = 72,
+        min_price_sources: int = 1,
     ) -> None:
+        # How many price sources must answer before the quote is trusted. Only PSX works today,
+        # so asking for two produced an identical warning on every ticker, which buried the real
+        # ones. Raise this to 2 if a second working source is added.
+        self.min_price_sources = max(1, int(min_price_sources))
         self.max_price_discrepancy_pct = max_price_discrepancy_pct
         self.max_unverified_daily_move_pct = max_unverified_daily_move_pct
         self.max_quote_age_hours = max_quote_age_hours
@@ -51,10 +56,10 @@ class DataIntegrityValidator:
                 reasons=["No valid price quotes available from any source."],
             )
 
-        if len(valid_quotes) < 2:
+        if len(valid_quotes) < self.min_price_sources:
             reasons.append(
                 f"Only {len(valid_quotes)} price source ({', '.join(sources)}) available; "
-                "cross-verification requires at least 2 sources."
+                f"cross-verification requires at least {self.min_price_sources} sources."
             )
 
         prices = [q.price for q in valid_quotes]
